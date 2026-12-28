@@ -44,3 +44,49 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
         continue-on-error: true # remove once the lint errors are fixed
+  smoke:
+    needs: [backend, frontend]
+    runs-on: ubuntu-26.04
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+    steps:
+      - uses: actions/checkout@v5
+      - name: Create fake settings
+        run: |
+          cat > .env <<'ENV'
+          POSTGRES_USER=smoke
+          POSTGRES_PASSWORD=smoke-fake-password
+          POSTGRES_DB=smoke
+          DOMAIN=http://localhost:3000/api
+          CLIENT_DOMAIN=http://localhost:3000
+          FRONTEND_ORIGIN=http://localhost:3000
+          JWT_SECRET=smoke-fake-jwt-secret
+          JWT_EXPIRE_IN=3600
+          SESSION_SECRET=smoke-fake-session-secret
+          SMTP_HOST=localhost
+          SMTP_PORT=2525
+          SMTP_USERNAME=smoke
+          SMTP_PASSWORD=smoke
+          GROQ_API_KEY=smoke-fake-key
+          CLIENT_ID=smoke-fake-id
+          CLIENT_SECRET=smoke-fake-secret
+          GOOGLE_CALLBACK_URL=http://localhost:3000/api/users/google/callback
+          CLOUDINARY_CLOUD_NAME=smoke
+          CLOUDINARY_API_KEY=smoke
+          CLOUDINARY_API_SECRET=smoke
+          ENV
+      - name: Build and start the app
+        run: docker compose up -d --build frontend backend postgres
+      - name: Check that the app responds
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose exec -T frontend wget -qO- http://127.0.0.1:3000/api/health; then
+              docker compose exec -T frontend wget -qO /dev/null http://127.0.0.1:3000/
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Show logs if it failed
+        if: failure()
+        run: docker compose logs
